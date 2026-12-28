@@ -4,6 +4,17 @@ import { fetchLichess } from './api/lichess';
 import { loadCache, saveCache } from './cache';
 import { mountViewer, parseGame, type ParsedGame, type ViewerHandle } from './viewer';
 import { FORMATS, type Format, type Game, type Platform, type RatingInfo, type SourceData } from './types';
+import { aggregateWeakness } from './engine/analysis';
+import {
+  allCachedAnalyses,
+  analyzeGame,
+  cachedAnalysis,
+  cancelAnalysis,
+  gameKeyOf,
+  hydrateAnalyses,
+  onAnalysisChange,
+} from './engine/service';
+import type { Phase } from './engine/types';
 
 type FormatFilter = 'all' | Format;
 type PlatformFilter = 'all' | Platform;
@@ -99,10 +110,115 @@ function gameRow(g: Game): string {
       <div class="game-side">
         <span class="tag">${cap(g.format)}</span>
         <span class="tag ghost">${PLATFORM_LABEL[g.platform]}</span>
+        ${cachedAnalysis(key) ? '<span class="tag analyzed">Analyzed</span>' : ''}
         <span class="view-hint">${selected ? 'Viewing' : 'View board'}</span>
       </div>
     </li>`;
 }
+
+/* ---------------- Weakness snapshot + batch analysis ---------------- */
+
+let batchRunning = false;
+let batchCancel = false;
+let batchStatus = '';
+
+function weaknessHtml(): string {
+  const analyses = allCachedAnalyses();
+  const snap = aggregateWeakness(analyses);
+  const head = `<h2>Weakness snapshot</h2>`;
+  const batchBtn = batchRunning
+    ? `<button data-action="batch-cancel">Cancel batch</button>`
+    : `<button class="primary" data-action="batch-analyze">Analyze recent 10 rapid/blitz</button>`;
+  const batchRow = `
+    <div class="batch-row">${batchBtn}
+      <span class="muted small" data-batch-status>${esc(batchStatus)}</span>
+    </div>
+    <p class="muted small">Batch analysis runs Stockfish in this tab, one game at a time (roughly 10–30s per game). Results are cached on this device, so each game is only analyzed once. Bullet is left out of the batch — clock scrambles would skew the picture; you can still analyze bullet games one by one.</p>`;
+
+  if (!analyses.length) {
+    return `${head}
+      <p class="muted">No games analyzed yet. Open any game and hit <strong>Analyze game</strong>, or batch-analyze your recent rapid/blitz games — this panel then shows where your blunders and mistakes actually happen: by format and by phase.</p>
+      ${batchRow}`;
+  }
+
+  const formatRows = FORMATS.filter((f) => snap.byFormat[f])
+    .map((f) => {
+      const d = snap.byFormat[f];
+      return `<tr><td>${cap(f)}</td><td>${d.games}</td><td>${d.blundersPerGame}</td><td>${d.mistakesPerGame}</td><td>${d.accuracy != null ? `${Math.round(d.accuracy)}%` : '—'}</td></tr>`;
+    })
+    .join('');
+  const phaseRows = (Object.keys(snap.byPhase) as Phase[])
+    .map((phase) => {
+      const d = snap.byPhase[phase];
+      const rate = d.moves ? Math.round((d.blunders / d.moves) * 1000) / 10 : 0;
+      return `<tr><td>${cap(phase)}</td><td>${d.moves}</td><td>${d.blunders}</td><td>${d.mistakes}</td><td>${d.inaccuracies}</td><td>${d.moves ? `${rate}%` : '—'}</td></tr>`;
+    })
+    .join('');
+  const verdict = snap.worstPhase
+    ? `<p>Your blunders cluster in the <strong>${snap.worstPhase}</strong> — that's where to aim your practice first.</p>`
+    : '<p>No blunders found yet in the analyzed games. Analyze more games to get a reliable picture.</p>';
+  const sampleNote =
+    analyses.length < 5
+      ? `<p class="muted small">Only ${analyses.length} game${analyses.length === 1 ? '' : 's'} analyzed so far — treat this as a first hint, not a verdict. Analyze more games for a trustworthy snapshot.</p>`
+      : '';
+
+  return `${head}
+    <p class="muted small">Based on ${analyses.length} analyzed game${analyses.length === 1 ? '' : 's'} (Stockfish, cached on this device). Opening book moves and already-decided positions don't count.</p>
+    ${verdict}
+    <div class="table-scroll"><table><thead><tr><th>Format</th><th>Games</th><th>Blunders/game</th><th>Mistakes/game</th><th>Accuracy</th></tr></thead>
+    <tbody>${formatRows}</tbody></table></div>
+    <div class="table-scroll"><table><thead><tr><th>Phase</th><th>Your moves</th><th>Blunders</th><th>Mistakes</th><th>Inaccuracies</th><th>Blunder rate</th></tr></thead>
+    <tbody>${phaseRows}</tbody></table></div>
+    ${sampleNote}
+    ${batchRow}`;
+}
+
+function updateWeaknessPanel(): void {
+  const panel = document.getElementById('weakness-panel');
+  if (panel) panel.innerHTML = weaknessHtml();
+}
+
+async function batchAnalyze(): Promise<void> {
+  if (batchRunning) return;
+  const candidates = allGames()
+    .filter((g) => g.format !== 'bullet' && !cachedAnalysis(gameKeyOf(g)))
+    .slice(0, 10);
+  if (!candidates.length) {
+    batchStatus = 'Your 10 most recent rapid/blitz games are already analyzed.';
+    updateWeaknessPanel();
+    return;
+  }
+  batchRunning = true;
+  batchCancel = false;
+  let done = 0;
+  let skipped = 0;
+  for (const game of candidates) {
+    if (batchCancel) break;
+    batchStatus = `Analyzing ${done + skipped + 1} of ${candidates.length}: vs ${game.opponent} (${game.format})…`;
+    updateWeaknessPanel();
+    const key = gameKeyOf(game);
+    if (!parsedCache.has(key)) parsedCache.set(key, parseGame(game));
+    const parsed = parsedCache.get(key);
+    if (!parsed) {
+      skipped++;
+      continue;
+    }
+    const timer = window.setInterval(() => {
+      if (batchCancel) cancelAnalysis(key);
+    }, 500);
+    const result = await analyzeGame(game, parsed);
+    window.clearInterval(timer);
+    if (result) done++;
+    else if (!batchCancel) skipped++;
+  }
+  batchRunning = false;
+  batchStatus = batchCancel
+    ? `Batch cancelled after ${done} game${done === 1 ? '' : 's'}.`
+    : `Batch done: ${done} game${done === 1 ? '' : 's'} analyzed${skipped ? `, ${skipped} skipped (unreadable or engine error)` : ''}.`;
+  updateWeaknessPanel();
+  render(); // refresh "Analyzed" tags in the games list
+}
+
 
 function render(): void {
   const games = filteredGames();
@@ -161,7 +277,7 @@ function render(): void {
   app.innerHTML = `
     <header>
       <h1>♞ Chess Coach</h1>
-      <p class="muted">Your games from Chess.com and Lichess, in one place — click any game to replay it on the board here. Engine analysis and weakness detection are next.</p>
+      <p class="muted">Your games from Chess.com and Lichess, in one place — click any game to replay it here, then run Stockfish analysis on it without leaving the page.</p>
     </header>
 
     <section class="controls">
@@ -188,6 +304,8 @@ function render(): void {
 
     ${game ? `<section class="viewer-section" id="viewer-section"><div id="viewer-root"></div></section>` : ''}
 
+    <section class="weakness" id="weakness-panel">${weaknessHtml()}</section>
+
     <section>
       <h2>Recent games</h2>
       <div class="tabs">${formatTabs}</div>
@@ -207,6 +325,7 @@ function render(): void {
     <footer class="muted small">
       Data comes live from the Chess.com and Lichess public APIs — no account or password needed.
       Ratings on the two sites use different scales and are not directly comparable.
+      Engine analysis runs Stockfish 17.1 (lite) entirely in your browser — see README for credits and license.
     </footer>`;
 
   if (game) mountSelectedViewer(game);
@@ -313,6 +432,8 @@ app.addEventListener('click', (e) => {
     state.selectedId = null;
     state.viewerPly = null;
   } else if (action === 'retry') void refresh(platform as Platform);
+  else if (action === 'batch-analyze') void batchAnalyze();
+  else if (action === 'batch-cancel') batchCancel = true;
   else if (action === 'refresh') {
     state.chesscomUsername =
       (document.getElementById('chesscom-user') as HTMLInputElement).value.trim() || state.chesscomUsername;
@@ -351,3 +472,5 @@ if (cache) {
 }
 render();
 void refresh();
+void hydrateAnalyses().then(() => updateWeaknessPanel());
+onAnalysisChange(() => updateWeaknessPanel());

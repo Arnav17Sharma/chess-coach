@@ -1,5 +1,5 @@
 {
-  "description": "Personal chess coach: reviews your Chess.com and Lichess games to find weaknesses. v0.2a = in-page board viewer.",
+  "description": "Personal chess coach: reviews your Chess.com and Lichess games to find weaknesses. v0.2b = Stockfish analysis in the browser.",
   "devDependencies": {
     "typescript": "^5.7.0",
     "vite": "^6.0.0"
@@ -12,9 +12,10 @@
     "preview": "vite preview"
   },
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "dependencies": {
     "chess.js": "^1.4.0",
-    "chessground": "^9.2.1"
+    "chessground": "^9.2.1",
+    "stockfish": "17.1.0"
   }
 }
