@@ -1,6 +1,8 @@
 import type { SourceData } from './types';
 
-const KEY = 'chess-coach-cache-v1';
+// v2: games gained viewer fields (white/black/score); old cache is discarded
+// rather than rendering viewer headers from incomplete data.
+const KEY = 'chess-coach-cache-v2';
 
 export interface CacheShape {
   chesscomUsername: string;

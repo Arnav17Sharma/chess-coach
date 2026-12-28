@@ -73,12 +73,29 @@ function parseGame(raw: ArchiveGame, username: string): Game | null {
     timeControl: raw.time_control ?? null,
     url: raw.url ?? null,
     pgn: raw.pgn ?? null,
+    white: raw.white?.username ?? 'Unknown',
+    black: raw.black?.username ?? 'Unknown',
+    whiteRating: raw.white?.rating ?? null,
+    blackRating: raw.black?.rating ?? null,
+    score:
+      raw.white?.result === 'win'
+        ? '1-0'
+        : raw.black?.result === 'win'
+          ? '0-1'
+          : '½-½',
   };
 }
 
 export async function fetchChessCom(username: string): Promise<SourceData> {
   const user = username.trim().toLowerCase();
-  const stats = await fetchJson<StatsResponse>(`${API}/player/${encodeURIComponent(user)}/stats`);
+  const warnings: string[] = [];
+  // Ratings and games fail independently: one succeeding still renders.
+  let stats: StatsResponse = {};
+  try {
+    stats = await fetchJson<StatsResponse>(`${API}/player/${encodeURIComponent(user)}/stats`, undefined, { retries: 1 });
+  } catch (err) {
+    warnings.push(`ratings failed (${err instanceof Error ? err.message : 'error'})`);
+  }
 
   const ratings: RatingInfo[] = FORMATS.map((format) => {
     const s = stats[`chess_${format}` as keyof StatsResponse] as StatsSection | undefined;
@@ -112,21 +129,38 @@ export async function fetchChessCom(username: string): Promise<SourceData> {
   }
 
   // Walk monthly archives newest-first, serially (Chess.com asks for serial access).
-  const { archives } = await fetchJson<{ archives: string[] }>(
-    `${API}/player/${encodeURIComponent(user)}/games/archives`,
-  );
   const games: Game[] = [];
-  const months = [...(archives ?? [])].reverse().slice(0, MAX_MONTHS);
-  for (const monthUrl of months) {
-    const perFormat = FORMATS.map((f) => games.filter((g) => g.format === f).length);
-    if (perFormat.every((n) => n >= TARGET_PER_FORMAT)) break;
-    const data = await fetchJson<{ games: ArchiveGame[] }>(monthUrl);
-    for (const raw of data.games ?? []) {
-      const g = parseGame(raw, user);
-      if (g) games.push(g);
+  try {
+    const { archives } = await fetchJson<{ archives: string[] }>(
+      `${API}/player/${encodeURIComponent(user)}/games/archives`,
+      undefined,
+      { retries: 1 },
+    );
+    const months = [...(archives ?? [])].reverse().slice(0, MAX_MONTHS);
+    for (const monthUrl of months) {
+      const perFormat = FORMATS.map((f) => games.filter((g) => g.format === f).length);
+      if (perFormat.every((n) => n >= TARGET_PER_FORMAT)) break;
+      const data = await fetchJson<{ games: ArchiveGame[] }>(monthUrl, undefined, { retries: 1 });
+      for (const raw of data.games ?? []) {
+        const g = parseGame(raw, user);
+        if (g) games.push(g);
+      }
     }
+  } catch (err) {
+    warnings.push(`games failed (${err instanceof Error ? err.message : 'error'})`);
   }
   games.sort((a, b) => b.date.localeCompare(a.date));
 
-  return { platform: 'chesscom', username, ratings, games, fetchedAt: new Date().toISOString() };
+  const hasRatings = ratings.some((r) => r.rating != null);
+  if (!hasRatings && !games.length) {
+    throw new Error(warnings.join('; ') || 'Chess.com request failed.');
+  }
+  return {
+    platform: 'chesscom',
+    username,
+    ratings: hasRatings ? ratings : [],
+    games,
+    fetchedAt: new Date().toISOString(),
+    ...(warnings.length ? { warning: warnings.join('; ') } : {}),
+  };
 }

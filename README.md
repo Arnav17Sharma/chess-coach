@@ -10,21 +10,29 @@ both sites expose public APIs, and the app is a static site on GitHub Pages.
 
 **Live:** https://arnav17sharma.github.io/chess-coach/
 
-## Status: v0.1 — fetch + dashboard
+## Status: v0.2a — in-page board viewer
 
+- **Click any game to replay it on a board inside this page** (Chessground +
+  chess.js): orientation from your color, coordinates, last-move and check
+  highlights, captured pieces + material difference, result banner, paired
+  clickable move list, prev/next/first/last, keyboard arrows, autoplay, and
+  board flip. The original game link is only a small secondary link in the
+  viewer. An eval-bar placeholder marks where Stockfish analysis will sit —
+  no fake numbers.
 - Ratings per platform/format (puzzle rating shown for context; the two sites'
   rating scales are not directly comparable)
-- Recent games from both sites with opponent, result, opening, date and a link
-  to the game
-- Filter by format (All / Rapid / Blitz / Bullet) and platform
+- Recent games from both sites; filter tabs show counts, and the list header
+  always says "Showing X of Y games" so filter state is never ambiguous
 - Usernames are editable; data is cached in `localStorage` and refreshed on
   load or via the Refresh button
-- Each source fails independently — if one API is down or rate-limits, the
-  other still renders, with a retry button
+- Each source fails independently and renders as soon as it lands; a failed
+  or partial refresh never wipes previously cached data. Lichess is fetched
+  in two requests total (profile + one combined export for all formats)
+  with backoff retries on HTTP 429 — v0.1's four calls regularly rate-limited
 
 ## Roadmap
 
-- **v0.2 — Engine analysis + weakness report.** Stockfish (WebAssembly) in a
+- **v0.2b — Engine analysis + weakness report.** Stockfish (WebAssembly) in a
   Web Worker analyzes fetched games: per-move evaluation, win-probability loss,
   blunder/mistake classification, and patterns aggregated by format, phase
   (opening/middlegame/endgame), color and theme (hanging pieces, missed forks,
@@ -40,8 +48,9 @@ both sites expose public APIs, and the app is a static site on GitHub Pages.
 - **Chess.com:** `GET api.chess.com/pub/player/{user}/stats` for ratings and
   W/L/D, then walks `.../games/archives` newest-first (serially, as Chess.com
   asks) until it has enough recent games.
-- **Lichess:** `GET lichess.org/api/user/{user}` for ratings, then
-  `GET lichess.org/api/games/user/{user}?perfType=...` (NDJSON) per format.
+- **Lichess:** `GET lichess.org/api/user/{user}` for ratings, then one
+  combined `GET lichess.org/api/games/user/{user}?perfType=bullet,blitz,rapid`
+  NDJSON export, capped per format client-side.
 - Results are normalized into one `Game`/`RatingInfo` model
   (`src/types.ts`) and cached locally with a timestamp.
 
@@ -63,4 +72,4 @@ Pages URL.
 
 ## Tech
 
-Vite + TypeScript, no runtime dependencies. Dark, mobile-friendly UI.
+Vite + TypeScript, Chessground (board) + chess.js (rules/PGN). Dark, mobile-friendly UI.

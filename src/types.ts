@@ -32,6 +32,13 @@ export interface Game {
   url: string | null;
   /** Full PGN when the source provides it (Chess.com); SAN move list on Lichess. */
   pgn: string | null;
+  /** Player names/ratings for the in-page viewer header (optional: older cache). */
+  white?: string;
+  black?: string;
+  whiteRating?: number | null;
+  blackRating?: number | null;
+  /** Final score from White's perspective, e.g. "1-0", "0-1", "½-½". */
+  score?: string | null;
 }
 
 export interface SourceData {
@@ -40,6 +47,8 @@ export interface SourceData {
   ratings: RatingInfo[];
   games: Game[];
   fetchedAt: string;
+  /** Non-fatal problem (e.g. ratings failed but games loaded). */
+  warning?: string;
 }
 
 export interface SourceError {
