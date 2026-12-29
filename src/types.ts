@@ -39,6 +39,10 @@ export interface Game {
   blackRating?: number | null;
   /** Final score from White's perspective, e.g. "1-0", "0-1", "½-½". */
   score?: string | null;
+  /** Seconds remaining after each ply (Chess.com [%clk] / Lichess clocks). */
+  clocks?: (number | null)[] | null;
+  /** Base time in seconds (e.g. 600 for 10+0), for clock-pressure tags. */
+  baseSeconds?: number | null;
 }
 
 export interface SourceData {

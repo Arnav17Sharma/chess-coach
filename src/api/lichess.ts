@@ -32,6 +32,8 @@ interface NdjsonGame {
   opening?: { name?: string; eco?: string };
   moves?: string;
   clock?: { initial?: number; increment?: number };
+  /** Centiseconds remaining after each ply (present with clocks=true). */
+  clocks?: number[];
 }
 
 function parseGame(raw: NdjsonGame, username: string): Game | null {
@@ -66,6 +68,10 @@ function parseGame(raw: NdjsonGame, username: string): Game | null {
     whiteRating: raw.players?.white?.rating ?? null,
     blackRating: raw.players?.black?.rating ?? null,
     score: !raw.winner ? '½-½' : raw.winner === 'white' ? '1-0' : '0-1',
+    clocks: Array.isArray(raw.clocks) && raw.clocks.length
+      ? raw.clocks.map((cs) => (typeof cs === 'number' ? cs / 100 : null))
+      : null,
+    baseSeconds: raw.clock?.initial ?? null,
   };
 }
 
@@ -103,7 +109,7 @@ export async function fetchLichess(username: string): Promise<SourceData> {
   try {
     const text = await fetchText(
       `${API}/games/user/${encodeURIComponent(user)}?max=${EXPORT_MAX}` +
-        `&perfType=${FORMATS.join(',')}&opening=true&clocks=false&evals=false`,
+        `&perfType=${FORMATS.join(',')}&opening=true&clocks=true&evals=false`,
       { headers: { Accept: 'application/x-ndjson' } },
       { retries: 2 },
     );

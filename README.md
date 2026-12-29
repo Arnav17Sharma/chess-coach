@@ -10,7 +10,34 @@ both sites expose public APIs, and the app is a static site on GitHub Pages.
 
 **Live:** https://arnav17sharma.github.io/chess-coach/
 
-## Status: v0.2b — Stockfish analysis + weakness snapshot
+## Status: v0.3 — Coach explanations + retry puzzles
+
+- **Plain-English coach explanations for every classified move** (yours and
+  your opponent's), in a coach panel under the board, in turning-point
+  labels, and in move-list tooltips. Explanations are **grounded
+  heuristics, not an LLM**: detectors over the board + engine PV verify
+  each claim before it is phrased — hung pieces (static exchange
+  evaluation), missed free pieces, forks and missed forks, pins, skewers,
+  back-rank/mate threats, missed checkmates, king-safety checking
+  sequences, opening-principle violations, endgame technique, and
+  clock-pressure tags from real clock data (Chess.com `[%clk]` tags,
+  Lichess clocks). When no theme is detected, the coach says so plainly
+  and gives the eval swing + best move instead of inventing a reason.
+- **Coach summary per game**: biggest theme/moment, best moment (opponent
+  blunder you punished — or missed punishing), and one focus tip.
+- **Theme weakness snapshot**: mistakes/blunders aggregated by theme with
+  share %, top weakness + concrete training suggestion, per-format top
+  theme, White vs Black blunder-rate split, and how many errors came
+  under clock pressure. Honest small-sample states throughout.
+- **Retry your mistakes**: your analyzed mistakes/blunders become puzzles
+  (inaccuracies top up the set, labelled easier, when errors are scarce).
+  Play the better move on the board — accepted if it is the engine's best
+  or within 5% win chance of it (Stockfish-checked); wrong tries get
+  feedback, hints reveal the theme then the piece to move, and revealing
+  shows the solution + explanation + source game. Solved/attempts/streak
+  persist on this device.
+
+### v0.2b — Stockfish analysis + weakness snapshot
 
 - **Analyze any game with Stockfish, entirely in your browser.** Click
   **Analyze game** in the viewer: the lite single-threaded Stockfish 17.1
@@ -59,11 +86,10 @@ both sites expose public APIs, and the app is a static site on GitHub Pages.
 
 ## Roadmap
 
-- **v0.3 — Coach layer.** Plain-English explanations of turning points
-  (grounded in engine output, never free-form), weakness themes beyond
-  phase/format (hanging pieces, missed forks, mate threats, time
-  pressure, color splits), and retry-your-blunder puzzles with graded
-  hints and spaced repetition.
+- **v0.4 — Training loop.** Spaced repetition for retry puzzles (resurface
+  failed positions days later), opening repertoire leak detection (same
+  opening, same early error), and deeper analysis (depth 18+) for
+  turning points on demand.
 
 ## How it works
 
@@ -75,6 +101,11 @@ both sites expose public APIs, and the app is a static site on GitHub Pages.
   NDJSON export, capped per format client-side.
 - Results are normalized into one `Game`/`RatingInfo` model
   (`src/types.ts`) and cached locally with a timestamp.
+- **Coach:** `src/coach/` — `themes.ts` holds the grounded detectors,
+  explanation phrasing, coach summary and theme aggregation;
+  `puzzles.ts` collects retry puzzles and judges answers;
+  `puzzle-ui.ts` is the puzzle board. Detector unit tests live in
+  `tests/coach.test.ts` (`npm test`).
 - **Analysis:** `src/engine/` — `stockfish.ts` is a small UCI client for
   the Stockfish worker (lite single-threaded build, because GitHub Pages
   cannot set the COOP/COEP headers multithreaded builds need);

@@ -52,6 +52,23 @@ function openingFromPgn(pgn: string | undefined): string | null {
   return name || null;
 }
 
+/** Per-ply clock remaining (seconds) from PGN [%clk h:mm:ss.t] tags. */
+function clocksFromPgn(pgn: string | undefined): (number | null)[] | null {
+  if (!pgn) return null;
+  const clocks: (number | null)[] = [];
+  for (const m of pgn.matchAll(/\[%clk (\d+):(\d+):(\d+(?:\.\d+)?)\]/g)) {
+    clocks.push(Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]));
+  }
+  return clocks.length ? clocks : null;
+}
+
+/** Base seconds from a Chess.com time_control like "600" or "600+5". */
+function baseSecondsFromTc(tc: string | undefined): number | null {
+  if (!tc) return null;
+  const base = Number(tc.split('+')[0]);
+  return Number.isFinite(base) && base > 0 ? base : null;
+}
+
 function parseGame(raw: ArchiveGame, username: string): Game | null {
   const format = raw.time_class as Format;
   if (!FORMATS.includes(format)) return null; // skip daily / variants
@@ -83,6 +100,8 @@ function parseGame(raw: ArchiveGame, username: string): Game | null {
         : raw.black?.result === 'win'
           ? '0-1'
           : '½-½',
+    clocks: clocksFromPgn(raw.pgn),
+    baseSeconds: baseSecondsFromTc(raw.time_control),
   };
 }
 

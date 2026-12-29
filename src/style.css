@@ -350,3 +350,38 @@ button.mv.active .cls-sym { color: inherit; }
 .eval-bar.live.flipped .eval-label { inset: 4px 0 auto 0; }
 .table-scroll { overflow-x: auto; }
 .table-scroll table { min-width: 420px; }
+
+/* --- v0.3 coach layer --- */
+.coach-summary { margin: 10px 0; }
+.coach-summary ul { margin: 6px 0 0; padding-left: 20px; }
+.coach-summary li { margin: 4px 0; }
+.coach-panel {
+  margin-top: 12px; padding: 12px 14px;
+  background: rgba(127, 176, 105, 0.1);
+  border: 1px solid var(--accent); border-radius: 12px;
+}
+.coach-panel p { margin: 6px 0 0; }
+.coach-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.coach-badge {
+  background: var(--accent); color: #101408; font-weight: 700;
+  border-radius: 999px; padding: 2px 10px; font-size: 0.78rem;
+}
+.coach-best { color: var(--text); }
+.weakness h3 { margin: 18px 0 6px; font-size: 1rem; }
+.puzzle-section h2 { margin-top: 0; }
+.puzzle-head {
+  display: flex; justify-content: space-between; align-items: start;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 12px;
+}
+.puzzle-body {
+  display: grid; grid-template-columns: minmax(0, 480px) minmax(200px, 1fr);
+  gap: 16px; align-items: start;
+}
+.puzzle-msg { font-weight: 600; }
+.puzzle-msg.wrong { color: #e08a3c; }
+.puzzle-msg.solved { color: var(--accent); }
+.puzzle-hint { color: #d8c84a; }
+.puzzle-controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+@media (max-width: 720px) {
+  .puzzle-body { grid-template-columns: minmax(0, 1fr); }
+}

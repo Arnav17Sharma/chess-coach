@@ -18,6 +18,7 @@ import {
   peekAnalysis,
 } from './engine/service';
 import { ANALYSIS_DEPTH, type GameAnalysis, type MoveClass } from './engine/types';
+import { coachSummary, explainMove, type MoveExplanation } from './coach/themes';
 
 export interface Ply {
   /** 0 = starting position, n = after move n. */
@@ -144,6 +145,18 @@ export function mountViewer(
   let destroyed = false;
   let analysis: GameAnalysis | null = cachedAnalysis(gameKey);
   let marksAppliedFor: GameAnalysis | null = null;
+  const explainCache = new Map<string, MoveExplanation | null>();
+  const explainContext = {
+    fens: parsed.plies.map((p) => p.fen),
+    clocks: game.clocks ?? null,
+    baseSeconds: game.baseSeconds ?? null,
+  };
+  function explain(plyN: number): MoveExplanation | null {
+    if (!analysis) return null;
+    const key = `${analysis.analyzedAt}:${plyN}`;
+    if (!explainCache.has(key)) explainCache.set(key, explainMove(analysis, plyN, explainContext));
+    return explainCache.get(key) ?? null;
+  }
 
   const whiteName = game.white ?? (game.color === 'white' ? opts.myName : game.opponent);
   const blackName = game.black ?? (game.color === 'black' ? opts.myName : game.opponent);
@@ -283,7 +296,8 @@ export function mountViewer(
       if (!btn) continue;
       btn.classList.add(`cls-${m.cls}`, m.mine ? 'cls-mine' : 'cls-opp');
       btn.innerHTML = `${esc(m.san)}<span class="cls-sym">${CLASS_SYMBOL[m.cls]}</span>`;
-      btn.title = `${CLASS_LABEL[m.cls]}${m.mine ? ' (you)' : ' (opponent)'} — gave up ≈${Math.round(m.winLoss)}% win chance${m.bestSan ? `; best was ${m.bestSan}` : ''}`;
+      const expl = explain(m.ply);
+      btn.title = `${CLASS_LABEL[m.cls]}${m.mine ? ' (you)' : ' (opponent)'} — ${expl ? `${expl.headline}. ` : ''}gave up ≈${Math.round(m.winLoss)}% win chance${m.bestSan ? `; best was ${m.bestSan}` : ''}`;
     }
   }
 
@@ -351,6 +365,23 @@ export function mountViewer(
       · eval ${evalLabel(before)} → <strong>${evalLabel(ev)}</strong>.${swing}${bestHtml}</div>${lineHtml}`;
   }
 
+  function coachPanelHtml(): string {
+    if (!analysis || ply === 0) return '';
+    const m = analysis.moves[ply - 1];
+    if (!m?.cls) return '';
+    const expl = explain(ply);
+    if (!expl) return '';
+    const bestHtml = expl.bestSan
+      ? `<p class="coach-best">Instead: <strong>${esc(expl.bestSan)}</strong>${expl.bestWhy ? ` — ${esc(expl.bestWhy)}` : ''}.</p>`
+      : '';
+    return `
+      <div class="coach-panel">
+        <div class="coach-head"><span class="coach-badge">Coach</span><strong>${esc(expl.headline)}</strong></div>
+        <p>${esc(expl.explanation)}</p>
+        ${bestHtml}
+      </div>`;
+  }
+
   function renderPanel(): void {
     const job = jobState(gameKey);
     if (!analysis && job && !job.error) {
@@ -382,12 +413,16 @@ export function mountViewer(
     const a = analysis;
     const turning = a.turningPoints.length
       ? `<div class="turning"><span class="muted">Biggest turning points:</span> ${a.turningPoints
-          .map(
-            (m) =>
-              `<button class="linklike" data-v="goto" data-ply="${m.ply}">${Math.ceil(m.ply / 2)}${m.ply % 2 ? '.' : '...'} ${esc(m.san)}${m.cls ? CLASS_SYMBOL[m.cls] : ''} (−${Math.round(m.winLoss)}%)</button>`,
-          )
+          .map((m) => {
+            const expl = explain(m.ply);
+            return `<button class="linklike" data-v="goto" data-ply="${m.ply}">${Math.ceil(m.ply / 2)}${m.ply % 2 ? '.' : '...'} ${esc(m.san)}${m.cls ? CLASS_SYMBOL[m.cls] : ''} (−${Math.round(m.winLoss)}%)${expl ? ` — ${esc(expl.headline.toLowerCase())}` : ''}</button>`;
+          })
           .join(' · ')}</div>`
       : '<div class="turning muted">No big turning points — a clean game by engine standards.</div>';
+    const summary = coachSummary(a, explainContext);
+    const coachSummaryHtml = summary.bullets.length
+      ? `<div class="coach-summary"><strong>Coach summary</strong><ul>${summary.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul></div>`
+      : '';
     panel.innerHTML = `
       <div class="analysis-head">
         <strong>Stockfish analysis</strong>
@@ -399,8 +434,10 @@ export function mountViewer(
         <span class="summary-stat"><strong class="cls-mistake-text">${a.counts.mistake}</strong><span class="muted small">mistakes ?</span></span>
         <span class="summary-stat"><strong class="cls-inaccuracy-text">${a.counts.inaccuracy}</strong><span class="muted small">inaccuracies ?!</span></span>
       </div>
+      ${coachSummaryHtml}
       ${turning}
       ${graphHtml()}
+      ${coachPanelHtml()}
       ${moveDetailHtml()}`;
   }
 

@@ -15,6 +15,9 @@ import {
   onAnalysisChange,
 } from './engine/service';
 import type { Phase } from './engine/types';
+import { aggregateThemes, THEME_LABEL, THEME_TRAINING, type ThemeWeakness } from './coach/themes';
+import { collectPuzzles } from './coach/puzzles';
+import { mountPuzzles, puzzleProgress, type PuzzleHandle } from './coach/puzzle-ui';
 
 type FormatFilter = 'all' | Format;
 type PlatformFilter = 'all' | Platform;
@@ -49,6 +52,8 @@ const state: State = {
 
 let viewer: ViewerHandle | null = null;
 let viewerGameId: string | null = null;
+let puzzleHandle: PuzzleHandle | null = null;
+let puzzleSignature = '';
 const parsedCache = new Map<string, ParsedGame | null>();
 
 const app = document.getElementById('app')!;
@@ -122,6 +127,26 @@ let batchRunning = false;
 let batchCancel = false;
 let batchStatus = '';
 
+function clocksByGame(): Map<string, { clocks: (number | null)[] | null; baseSeconds: number | null }> {
+  const map = new Map<string, { clocks: (number | null)[] | null; baseSeconds: number | null }>();
+  for (const g of allGames()) {
+    map.set(gameKeyOf(g), { clocks: g.clocks ?? null, baseSeconds: g.baseSeconds ?? null });
+  }
+  return map;
+}
+
+let themeCacheKey = '';
+let themeCache: ThemeWeakness | null = null;
+function themeWeakness(): ThemeWeakness {
+  const analyses = allCachedAnalyses();
+  const key = analyses.map((a) => `${a.gameKey}@${a.analyzedAt}`).join('|');
+  if (key !== themeCacheKey || !themeCache) {
+    themeCacheKey = key;
+    themeCache = aggregateThemes(analyses, clocksByGame());
+  }
+  return themeCache;
+}
+
 function weaknessHtml(): string {
   const analyses = allCachedAnalyses();
   const snap = aggregateWeakness(analyses);
@@ -154,6 +179,38 @@ function weaknessHtml(): string {
       return `<tr><td>${cap(phase)}</td><td>${d.moves}</td><td>${d.blunders}</td><td>${d.mistakes}</td><td>${d.inaccuracies}</td><td>${d.moves ? `${rate}%` : '—'}</td></tr>`;
     })
     .join('');
+  const themes = themeWeakness();
+  const themeRows = themes.themes
+    .map(
+      (t) =>
+        `<tr><td>${esc(THEME_LABEL[t.theme])}</td><td>${t.count}</td><td>${t.pct}%</td></tr>`,
+    )
+    .join('');
+  const themeHtml = themes.errors
+    ? `<h3>What actually goes wrong</h3>
+       ${
+         themes.topTheme
+           ? `<p>Top weakness: <strong>${esc(THEME_LABEL[themes.topTheme].toLowerCase())}</strong> — ${themes.themes[0].count} of ${themes.errors} mistakes/blunders (${themes.themes[0].pct}%).<br/>
+              <span class="muted">Training focus: ${esc(THEME_TRAINING[themes.topTheme])}</span></p>`
+           : ''
+       }
+       <div class="table-scroll"><table><thead><tr><th>Theme</th><th>Mistakes+blunders</th><th>Share</th></tr></thead>
+       <tbody>${themeRows}</tbody></table></div>
+       ${
+         Object.keys(themes.byFormatTop).length
+           ? `<p class="muted small">${Object.entries(themes.byFormatTop)
+               .map(([f, d]) => `${cap(f)}: mostly ${esc(THEME_LABEL[d.theme].toLowerCase())} (${d.count}/${d.errors})`)
+               .join(' · ')}</p>`
+           : ''
+       }
+       ${
+         themes.clockPressureErrors
+           ? `<p class="muted small">⏱ ${themes.clockPressureErrors} of those errors came with under 15s (or under 10% of base time) on your clock.</p>`
+           : ''
+       }
+       <p class="muted small">As White: ${themes.colorSplit.white.blunders} blunders / ${themes.colorSplit.white.moves} moves (${themes.colorSplit.white.blunderRate}%) ·
+       As Black: ${themes.colorSplit.black.blunders} blunders / ${themes.colorSplit.black.moves} moves (${themes.colorSplit.black.blunderRate}%)</p>`
+    : '<p>No mistakes or blunders in the analyzed games yet — themes appear here once the engine finds some.</p>';
   const verdict = snap.worstPhase
     ? `<p>Your blunders cluster in the <strong>${snap.worstPhase}</strong> — that's where to aim your practice first.</p>`
     : '<p>No blunders found yet in the analyzed games. Analyze more games to get a reliable picture.</p>';
@@ -165,6 +222,7 @@ function weaknessHtml(): string {
   return `${head}
     <p class="muted small">Based on ${analyses.length} analyzed game${analyses.length === 1 ? '' : 's'} (Stockfish, cached on this device). Opening book moves and already-decided positions don't count.</p>
     ${verdict}
+    ${themeHtml}
     <div class="table-scroll"><table><thead><tr><th>Format</th><th>Games</th><th>Blunders/game</th><th>Mistakes/game</th><th>Accuracy</th></tr></thead>
     <tbody>${formatRows}</tbody></table></div>
     <div class="table-scroll"><table><thead><tr><th>Phase</th><th>Your moves</th><th>Blunders</th><th>Mistakes</th><th>Inaccuracies</th><th>Blunder rate</th></tr></thead>
@@ -176,6 +234,18 @@ function weaknessHtml(): string {
 function updateWeaknessPanel(): void {
   const panel = document.getElementById('weakness-panel');
   if (panel) panel.innerHTML = weaknessHtml();
+  updatePuzzlePanel();
+}
+
+function updatePuzzlePanel(): void {
+  const root = document.getElementById('puzzle-panel');
+  if (!root) return;
+  const puzzles = collectPuzzles(allCachedAnalyses(), puzzleProgress(), clocksByGame());
+  const signature = puzzles.map((p) => p.id).join('|');
+  if (signature === puzzleSignature && puzzleHandle) return;
+  puzzleSignature = signature;
+  puzzleHandle?.destroy();
+  puzzleHandle = mountPuzzles(root, puzzles);
 }
 
 async function batchAnalyze(): Promise<void> {
@@ -269,10 +339,13 @@ function render(): void {
 
   const game = selectedGame();
 
-  // Tear down the old board before replacing the DOM.
+  // Tear down the old boards before replacing the DOM.
   viewer?.destroy();
   viewer = null;
   viewerGameId = null;
+  puzzleHandle?.destroy();
+  puzzleHandle = null;
+  puzzleSignature = '';
 
   app.innerHTML = `
     <header>
@@ -306,6 +379,8 @@ function render(): void {
 
     <section class="weakness" id="weakness-panel">${weaknessHtml()}</section>
 
+    <section class="weakness puzzle-section" id="puzzle-panel"></section>
+
     <section>
       <h2>Recent games</h2>
       <div class="tabs">${formatTabs}</div>
@@ -329,6 +404,7 @@ function render(): void {
     </footer>`;
 
   if (game) mountSelectedViewer(game);
+  updatePuzzlePanel();
 }
 
 function mountSelectedViewer(game: Game): void {
